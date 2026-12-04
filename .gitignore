@@ -1,0 +1,13 @@
+# 编译和测试产物
+bin/
+obj/
+test/sim/out/
+test/sim/png/
+test/sim/crops/
+run*.log
+*.exe
+*.pdb
+# pack.py 生成的（每次打包从 src/ 复制）
+pkg/files/src/
+*.zip
+.DS_Store
