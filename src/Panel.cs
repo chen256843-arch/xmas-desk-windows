@@ -159,7 +159,7 @@ namespace XmasDesk
             Full(g7, Check("窗口顶上也挂彩灯（最多 8 个窗口）", S.WinLights, v => S.WinLights = v));
             Row(g7, "灯泡大小", Combo(new[] { "小", "中", "大" }, S.LightSize, i => S.LightSize = i));
             Row(g7, "颜色", Combo(new[] { "经典", "暖光", "冰晶", "糖果" }, S.LightPalette, i => S.LightPalette = i));
-            Row(g7, "闪烁", Combo(new[] { "慢呼吸", "悠闲", "欢快", "派对" }, S.Twinkle, i => S.Twinkle = i));
+            Row(g7, "闪烁", Combo(new[] { "慢呼吸", "微暖", "欢快", "派对" }, S.Twinkle, i => S.Twinkle = i));
             Full(g7, Note("鼠标划过灯泡：会变亮、左右摇晃、掉金粉"));
             col2.Controls.Add(Group("✦ 彩灯", g7));
 

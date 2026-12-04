@@ -28,7 +28,7 @@ namespace XmasDesk
         public bool WinLights = true;        // 窗口顶上也挂彩灯
         public int LightSize = 1;            // 0 小 1 中 2 大
         public int LightPalette;             // 0 经典 1 暖光 2 冰晶 3 糖果
-        public int Twinkle = 1;              // 0 慢呼吸 1 悠闲 2 欢快 3 派对
+        public int Twinkle = 1;              // 0 慢呼吸 1 微暖（Mac 默认） 2 欢快 3 派对
         public bool PetAuto = true;          // 小伙伴数量按屏幕大小自动定
         public int PetSize;                  // 小伙伴大小 0 自动（按分辨率） 1 小 2 中 3 大
         public static readonly float[] PetHs = { 36, 44, 36, 42 }, PetWs = { 28, 36, 28, 44 };   // 设计尺寸（1080p、100% 缩放时的像素）
@@ -648,25 +648,91 @@ namespace XmasDesk
             }
 
             var pal = Palettes[Math.Max(0, Math.Min(3, sim.LightPalette))];
-            float tw = sim.Twinkle == 0 ? 0.05f : (sim.Twinkle == 1 ? 0.2f : (sim.Twinkle == 2 ? 0.45f : 0.85f));
+            curPalette = sim.LightPalette;
+            // 闪烁照 Mac 版 stepGarlands：每个灯泡一直按正弦明暗，相邻灯泡相位差 0.85，
+            // 所以亮光会顺着灯串一波一波流过去；主要变的是外面那圈光晕（亮度和大小），灯泡本身跟着明暗
+            float tw = TwinkleK(sim.Twinkle);
             float freq = 1.2f + tw * 7.8f, amp = 0.22f + tw * 0.65f;
             for (int i = 0; i < gl.Bulbs.Count; i++)
             {
                 var b = gl.Bulbs[i];
                 if (!b.Vis) continue;
                 Color c = pal[b.Color % pal.Length];
-                float lit = 1 - amp * 0.5f * (1 - Sin(sim.T * freq + b.Phase * 3));
-                if (sim.Twinkle == 3) lit = ((int)(sim.T * 2.5f + b.Color) % 3 == 0) ? 1f - amp * 0.7f : 1f;   // 派对：一组一组跳着亮
-                lit = Math.Min(1.25f, lit + b.Boost * 0.55f);
-                DrawBulb(b.PX, b.PY, b.Ang, k * (1 + 0.22f * b.Boost), c, lit, b.Boost);
+                float s = 0.5f + 0.5f * Sin(sim.T * freq + i * 0.85f);
+                float glowA = Sim.Clamp((1 - amp) + amp * s + b.Boost * 0.65f, 0.18f, 1f);
+                float glowK = 0.85f + 0.28f * s + b.Boost * 0.55f;
+                float core = Math.Min(1f, 0.55f + 0.45f * glowA + b.Boost * 0.35f);
+                DrawBulb(b.PX, b.PY, b.Ang, k * (1 + 0.22f * b.Boost), c, glowA, glowK, core, b.Boost);
             }
-            float ext = 14 * S * k;
+            float ext = 32 * S * k;   // 柔光最大（鼠标划过时）半径约 27
             Dirty(gl.Left - ext, gl.Y - 4 * S, gl.Right - gl.Left + ext * 2, gl.Sag + len + ext * 2 + 6 * S);
         }
 
         static readonly PointF[] dropPts = new PointF[16];
 
-        static void DrawBulb(float px, float py, float ang, float k, Color c, float lit, float boost)
+        // ---------- 彩灯柔光贴图 ----------
+        // Mac 的 makeBulbTexture：白色径向渐变，透明度 1 → 0.72（24% 处）→ 0.18（56% 处）→ 0（边上）。
+        // Windows 上按当前配色的每种颜色、12 档浓淡各预先画一张，画的时候直接缩放贴上去（不用每帧算渐变）
+        const int GlowLv = 12;
+        static Bitmap[] glowSprites; static Color[] glowPal; static int glowPx;
+        static int curPalette;
+        public static Action<Graphics, Color, float, float, float, float> GlowPreview;   // 只给 Mac 上的出图检查用
+        static float GlowProfile(float d)
+        {
+            if (d >= 1) return 0;
+            if (d < 0.24f) return 1 - (1 - 0.72f) * d / 0.24f;
+            if (d < 0.56f) return 0.72f - (0.72f - 0.18f) * (d - 0.24f) / 0.32f;
+            return 0.18f * (1 - (d - 0.56f) / 0.44f);
+        }
+        static void BuildGlow(Color[] pal)
+        {
+            if (glowSprites != null) foreach (var b in glowSprites) if (b != null) b.Dispose();
+            glowPal = pal; glowPx = 32;   // 贴的时候会放大到 28~54 像素，渐变很平滑，看不出差别；小一点第一次生成更快
+            glowSprites = new Bitmap[pal.Length * GlowLv];
+            float h = glowPx * 0.5f;
+            for (int ci = 0; ci < pal.Length; ci++)
+                for (int lv = 0; lv < GlowLv; lv++)
+                {
+                    var bmp = new Bitmap(glowPx, glowPx, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    float k = 0.85f * (lv + 1) / GlowLv;     // 叠在桌面上不是 Mac 的“相加”混合，最浓压到 0.85，免得一团实色
+                    for (int y = 0; y < glowPx; y++)
+                        for (int x = 0; x < glowPx; x++)
+                        {
+                            float dx = x + 0.5f - h, dy = y + 0.5f - h;
+                            int a = (int)(255 * k * GlowProfile((float)Math.Sqrt(dx * dx + dy * dy) / h));
+                            bmp.SetPixel(x, y, Color.FromArgb(Math.Max(0, Math.Min(255, a)), pal[ci].R, pal[ci].G, pal[ci].B));
+                        }
+                    glowSprites[ci * GlowLv + lv] = bmp;
+                }
+        }
+        static void DrawGlow(Color c, float x, float y, float r, float a)
+        {
+            if (a <= 0.01f || r < 1) return;
+            if (UseSprites)
+            {
+                var pal = Palettes[Math.Max(0, Math.Min(3, curPalette))];
+                if (glowSprites == null || glowPal != pal) BuildGlow(pal);
+                int ci = Array.IndexOf(pal, c);
+                if (ci >= 0)
+                {
+                    int lv = Math.Max(0, Math.Min(GlowLv - 1, (int)Math.Round(a * GlowLv) - 1));
+                    g.DrawImage(glowSprites[ci * GlowLv + lv], x - r, y - r, r * 2, r * 2);
+                    return;
+                }
+            }
+            // 出图检查（没有贴图）时：检查程序能画真渐变就交给它；不然四圈叠起来，叠出来的浓淡接近上面那条渐变
+            if (GlowPreview != null) { GlowPreview(g, c, x, y, r, a); return; }
+            float k = 0.85f * a;
+            Ell(B((int)(255 * k * 0.09f), c.R, c.G, c.B), x, y, r, r);
+            Ell(B((int)(255 * k * 0.29f), c.R, c.G, c.B), x, y, r * 0.56f, r * 0.56f);
+            Ell(B((int)(255 * k * 0.31f), c.R, c.G, c.B), x, y, r * 0.36f, r * 0.36f);
+            Ell(B((int)(255 * k * 0.67f), c.R, c.G, c.B), x, y, r * 0.24f, r * 0.24f);
+        }
+
+        // 四档对应 Mac“闪烁频率”滑条的四段（慢呼吸 / 微暖 / 欢快 / 派对），中间那档 0.45 是 Mac 的默认值
+        public static float TwinkleK(int level) { return level <= 0 ? 0.12f : (level == 1 ? 0.45f : (level == 2 ? 0.68f : 0.92f)); }
+
+        static void DrawBulb(float px, float py, float ang, float k, Color c, float glowA, float glowK, float core, float boost)
         {
             float sa = Sin(ang), ca = Cos(ang);
             float cap = 3.4f * S * k, rb = 3.5f * S * k;
@@ -681,10 +747,11 @@ namespace XmasDesk
             // 灯泡中心
             float cy0 = cap + rb * 0.95f;
             float bx = px + sa * cy0, by = py + ca * cy0;
-            // 柔光
-            float l = Sim.Clamp(lit, 0, 1.25f);
-            int ga = (int)((50 + 110 * boost) * Math.Min(1, l));
-            if (!Lite || boost > 0.05f) Ell(B(ga * 3 / 4, c.R, c.G, c.B), bx, by + ca * rb * 0.3f, rb * 2.6f, rb * 2.6f);   // 一圈柔光（一个圆就够，省得慢电脑卡）
+            // 光晕：和 Mac 一样是一张径向柔光贴图（中间亮、往外慢慢淡没，没有硬边），染成灯泡的颜色，
+            // 大小 = 灯泡宽的 4.6 倍 × 闪烁缩放，浓淡 = 闪烁亮度。一个灯泡只贴一张图，慢电脑上也照样画
+            float gx = bx, gy = by + ca * rb * 0.3f, gr = rb * 4.6f * glowK;
+            DrawGlow(c, gx, gy, gr, glowA);
+            float l = core;
             // 水滴形灯泡：上半圆 + 往下收成尖
             int n = 0;
             for (int i = 0; i <= 8; i++)
@@ -700,8 +767,8 @@ namespace XmasDesk
                 dropPts[n++] = new PointF(bx + ca * lx + sa * ly, by - sa * lx + ca * ly);
             }
             var pts = new PointF[n]; Array.Copy(dropPts, pts, n);
-            // 亮的时候往白里提一点（像灯芯发光），暗的时候压暗
-            float dim = Math.Min(1f, 0.45f + 0.55f * l), up = Math.Max(0, l - 0.85f) * 0.9f;
+            // 灯泡本身：Mac 是透明度 0.55~1 盖在背景上，这里直接按这个比例压暗；最亮的时候往白里提一点（像灯芯发光）
+            float dim = l, up = Math.Max(0, glowA - 0.9f) * 1.6f + boost * 0.25f;
             g.FillPolygon(B(255, (int)Math.Min(255, c.R * dim + (255 - c.R) * up), (int)Math.Min(255, c.G * dim + (255 - c.G) * up), (int)Math.Min(255, c.B * dim + (255 - c.B) * up)), pts);
             // 高光
             Ell(B((int)(220 * Math.Min(1, 0.4f + l * 0.6f)), 255, 255, 255), bx - ca * rb * 0.38f - sa * rb * 0.2f, by + sa * rb * 0.38f - ca * rb * 0.2f, rb * 0.24f, rb * 0.36f);
