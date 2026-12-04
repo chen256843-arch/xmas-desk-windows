@@ -58,7 +58,7 @@ namespace System.Drawing
     }
 
     public abstract class Image : IDisposable { public void Dispose() { } }
-    public class Bitmap : Image { public Bitmap(int w, int h, System.Drawing.Imaging.PixelFormat f) { } }
+    public class Bitmap : Image { public Bitmap(int w, int h, System.Drawing.Imaging.PixelFormat f) { } public void SetPixel(int x, int y, Color c) { } }
 
     public class Graphics : IDisposable
     {

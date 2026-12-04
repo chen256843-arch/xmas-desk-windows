@@ -51,6 +51,15 @@ static class Test
         if (args.Length > 0 && args[0] == "perf") { Draw.UseSprites = false; return Perf(); }
         if (args.Length > 0) SEED = int.Parse(args[0]);
         Draw.UseSprites = false;
+        // 出图时把彩灯柔光画成真正的径向渐变（和 Windows 上的贴图同一条曲线：1 → 0.72 → 0.18 → 0，最浓 0.85）
+        int glowN = 0;
+        Draw.GlowPreview = (gg2, c, x, y, r, a) => {
+            string id = "glow" + (glowN++), hex = Graphics.Hex(c);
+            gg2.Defs.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                "<radialGradient id=\"{0}\"><stop offset=\"0\" stop-color=\"{1}\" stop-opacity=\"0.85\"/><stop offset=\"0.24\" stop-color=\"{1}\" stop-opacity=\"0.612\"/><stop offset=\"0.56\" stop-color=\"{1}\" stop-opacity=\"0.153\"/><stop offset=\"1\" stop-color=\"{1}\" stop-opacity=\"0\"/></radialGradient>\n", id, hex);
+            gg2.Body.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "<ellipse cx=\"{0:0.##}\" cy=\"{1:0.##}\" rx=\"{2:0.##}\" ry=\"{2:0.##}\" fill=\"url(#{3})\" fill-opacity=\"{4:0.###}\"/>\n", x, y, r, id, a);
+            gg2.Calls++;
+        };
         return Run();
     }
     // 性能：最重的场景（两块 1080p、暴雪、8 个窗口挂灯、12 只小伙伴、30 个礼物、鼠标一直在划彩灯）每帧模拟要多久、画多少下
@@ -543,6 +552,48 @@ static class Test
             Ok(reversed, "会来回晃（不是歪过去就停）");
             for (int i = 0; i < 400; i++) x4.Step(1f);
             Ok(Math.Abs(b0.Ang) < 0.15f && Math.Abs(b0.AngV) < 0.2f && b0.Boost == 0, "晃几下慢慢停下、亮度恢复（只剩随风轻轻摆 " + b0.Ang.ToString("0.000") + "）");
+            // 平时没人碰也一直闪（照 Mac：光晕按正弦变亮变暗、变大变小，相邻灯泡错开）
+            {
+                int bi = wg.Bulbs.IndexOf(b0);
+                var b1 = wg.Bulbs[bi + 1];
+                Func<Bulb, float[]> glowOf = bb => {
+                    var gtw = new Graphics(); Draw.Render(gtw, x4, x4.VS, new List<Rectangle>(), true);
+                    float best = 0, op = 0;
+                    foreach (System.Text.RegularExpressions.Match mm in System.Text.RegularExpressions.Regex.Matches(gtw.Svg(10, 10, ""), "<ellipse cx=\"([-0-9.]+)\" cy=\"([-0-9.]+)\" rx=\"([-0-9.]+)\"[^>]*fill-opacity=\"([0-9.]+)\""))
+                    {
+                        float cx = float.Parse(mm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), cy = float.Parse(mm.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), rx = float.Parse(mm.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        if (Math.Abs(cx - bb.PX) < 4 && cy > bb.PY && cy < bb.PY + 20 && rx > best) { best = rx; op = float.Parse(mm.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture); }
+                    }
+                    return new[] { best, op };
+                };
+                x4.Cursor = new PointF(10, 1000);
+                float rMin = 99, rMax = 0, oMin = 9, oMax = 0; int diff = 0;
+                for (int i = 0; i < 40; i++)
+                {
+                    x4.Step(1f);
+                    var a = glowOf(b0); var c1 = glowOf(b1);
+                    rMin = Math.Min(rMin, a[0]); rMax = Math.Max(rMax, a[0]); oMin = Math.Min(oMin, a[1]); oMax = Math.Max(oMax, a[1]);
+                    if (Math.Abs(a[0] - c1[0]) > 0.3f) diff++;
+                    if (i % 8 == 0 && i < 32) Snap(x4, "24_彩灯平时在闪_" + (i / 8 + 1), w4, 48);
+                }
+                Ok(b0.Boost == 0 && rMax - rMin > 1.5f && oMax > oMin * 1.5f, "平时不碰也一直闪：光晕大小 " + rMin.ToString("0.0") + "~" + rMax.ToString("0.0") + "、浓淡 " + oMin.ToString("0.00") + "~" + oMax.ToString("0.00"));
+                Ok(diff > 20, "相邻灯泡错开着闪（亮光顺着灯串流过去）");
+                Draw.Lite = true;
+                rMin = 99; rMax = 0;
+                for (int i = 0; i < 40; i++) { x4.Step(1f); var a = glowOf(b0); rMin = Math.Min(rMin, a[0]); rMax = Math.Max(rMax, a[0]); }
+                Draw.Lite = false;
+                Ok(rMax - rMin > 1.5f, "慢电脑省掉柔光时灯泡照样闪");
+                Func<int> turns = () => {
+                    int n = 0, dir = 0; float prev = glowOf(b0)[0];
+                    for (int i = 0; i < 240; i++) { x4.Step(1f); float r = glowOf(b0)[0]; int d = r > prev + 0.01f ? 1 : (r < prev - 0.01f ? -1 : 0); if (d != 0) { if (dir != 0 && d != dir) n++; dir = d; } prev = r; }
+                    return n;
+                };
+                int tNorm = turns();
+                x4.Twinkle = 3; int tParty = turns();
+                x4.Twinkle = 0; int tSlow = turns();
+                x4.Twinkle = 1;
+                Ok(tParty > tNorm && tNorm > tSlow, "四秒里明暗来回：慢呼吸 " + tSlow + " 次、微暖 " + tNorm + " 次、派对 " + tParty + " 次");
+            }
             int nMid = x4.Garlands.First(g => g.Id == 501).Bulbs.Count;
             x4.LightSize = 2; x4.Step(1f);
             var big = x4.Garlands.First(g => g.Id == 501);
