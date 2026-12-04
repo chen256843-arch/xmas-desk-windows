@@ -1,0 +1,11 @@
+Third-party notices
+===================
+
+The wallpaper pkg/files/christmas.jpg is NOT covered by the MIT license in LICENSE.
+It is a photo by Andreas Kretschmer on Unsplash
+(https://unsplash.com/photos/fr2--0bD6JU), used under the Unsplash License
+(https://unsplash.com/license).
+
+Parts of the Win32 overlay approach follow kunmumu/desktop-snow
+(MIT, Copyright (c) 2026 kunmumu), and the gameplay follows
+zeyu-snowtale/SnowTale (MIT, Copyright (c) 2026 Shi Yike, SnowTale Contributors).

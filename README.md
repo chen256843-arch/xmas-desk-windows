@@ -64,7 +64,7 @@ cd test/wincheck && dotnet build      # C# 5 编译检查
 
 ## 致谢和许可
 
-- 代码：MIT 许可，见 [LICENSE](LICENSE)
+- 代码：MIT 许可，见 [LICENSE](LICENSE)；第三方说明见 [NOTICE](NOTICE)
 - 玩法参考 [zeyu-snowtale/SnowTale](https://github.com/zeyu-snowtale/SnowTale)（MIT）
 - 透明分层窗口和点击穿透的做法参考 [kunmumu/desktop-snow](https://github.com/kunmumu/desktop-snow)（MIT）
 - 壁纸 `pkg/files/christmas.jpg`：Andreas Kretschmer 在 [Unsplash](https://unsplash.com/photos/fr2--0bD6JU) 上的照片，按 [Unsplash License](https://unsplash.com/license) 使用，**不属于** MIT 许可
